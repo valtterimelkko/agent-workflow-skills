@@ -184,8 +184,8 @@ class YouTubeSearcher:
         return result
 
 
-def main():
-    """Main CLI entry point"""
+def build_parser():
+    """Build the CLI argument parser."""
     parser = argparse.ArgumentParser(
         description="Search YouTube videos using YouTube Data API v3",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -250,13 +250,34 @@ Examples:
     
     parser.add_argument(
         "--api-key",
-        help="YouTube API key (overrides YOUTUBE_API_KEY env var)"
+        help="DEPRECATED: use the YOUTUBE_API_KEY environment variable or a shell "
+             "startup file instead. Passing a key here exposes it in process "
+             "listings and shell history."
     )
-    
+
+    return parser
+
+
+def resolve_api_key(args):
+    """Warn when the deprecated --api-key flag is used, then pass it through."""
+    if args.api_key:
+        print(
+            "youtube-search: warning: --api-key is deprecated because command-line "
+            "arguments are visible to other local users and may be kept in shell "
+            "history. Set YOUTUBE_API_KEY in your environment or shell startup "
+            "file instead, and rotate any key that has been passed this way.",
+            file=sys.stderr,
+        )
+    return args.api_key
+
+
+def main():
+    """Main CLI entry point"""
+    parser = build_parser()
     args = parser.parse_args()
     
     try:
-        searcher = YouTubeSearcher(api_key=args.api_key)
+        searcher = YouTubeSearcher(api_key=resolve_api_key(args))
         
         results = searcher.search(
             query=args.query,

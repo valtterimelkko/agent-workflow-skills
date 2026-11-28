@@ -22,7 +22,10 @@ Usage:
 
 Proxy URL:
   Set a residential proxy env var (PROXYCHEAP_GB_PROXY primary, or IPROYAL_UK_PROXY /
-  IPROYAL_GB_PROXY fallback) or pass --proxy-url. Any residential proxy works.
+  IPROYAL_GB_PROXY fallback). Any residential proxy works. The legacy --proxy-url
+  flag still works but is deprecated: proxy URLs embed a password and command-line
+  arguments are visible to other local users and may be kept in shell history, so
+  rotate any proxy password passed that way.
   Format: http://user:pass@host:port
 """
 
@@ -509,23 +512,45 @@ def format_markdown_table(products: list[dict]) -> str:
 
 # ── main ───────────────────────────────────────────────────────────────────
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description="Scrape Amazon UK product pages")
     parser.add_argument("--asins", nargs="+", help="ASIN(s) to scrape")
     parser.add_argument("--search", help="Search term to find ASINs (uses camofox)")
     parser.add_argument("--max-results", type=int, default=5, help="Max search results (default: 5)")
     parser.add_argument("--uk-proxy", action="store_true",
                         help="Use UK residential proxy for GBP prices and UK delivery info")
-    parser.add_argument("--proxy-url", help="Override proxy URL (default: IPROYAL_UK_PROXY env var)")
+    parser.add_argument("--proxy-url",
+                        help="DEPRECATED: set PROXYCHEAP_GB_PROXY, IPROYAL_UK_PROXY or "
+                             "IPROYAL_GB_PROXY in the environment instead. A proxy URL "
+                             "passed here exposes credentials in process listings and "
+                             "shell history.")
     parser.add_argument("--out", help="Write JSON results to file")
     parser.add_argument("--no-table", action="store_true", help="Skip markdown table")
-    args = parser.parse_args()
+    return parser
+
+
+def resolve_proxy_url(args) -> str:
+    """Resolve the proxy URL, warning when it came from the deprecated argv flag."""
+    if args.proxy_url:
+        print(
+            "scrape_amazon_uk: warning: --proxy-url is deprecated because command-line "
+            "arguments (and proxy URLs usually embed a password) are visible to "
+            "other local users and may be kept in shell history. Set "
+            "PROXYCHEAP_GB_PROXY / IPROYAL_UK_PROXY / IPROYAL_GB_PROXY instead, and "
+            "rotate any proxy password that has been passed this way.",
+            file=sys.stderr,
+        )
+    return args.proxy_url or DEFAULT_PROXY_URL
+
+
+def main():
+    args = build_parser().parse_args()
 
     if not args.asins and not args.search:
         parser.print_help()
         sys.exit(1)
 
-    proxy_url = args.proxy_url or DEFAULT_PROXY_URL
+    proxy_url = resolve_proxy_url(args)
     use_proxy = args.uk_proxy
 
     # Always need camofox for search; also for product scraping if not using proxy

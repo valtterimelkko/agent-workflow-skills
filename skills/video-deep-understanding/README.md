@@ -49,7 +49,7 @@ export VIDEO_PROXY_URL="http://username:password@host:port"
 export REDDIT_PROXY_URL="http://username:password@host:port"
 ```
 
-Add this to your environment or a shell startup file such as `~/.bashrc`. `scripts/download.py` loads it via the shared credential hierarchy and passes it to yt-dlp via `--proxy` plus `HTTP_PROXY`/`HTTPS_PROXY` env vars.
+Add this to your environment or a shell startup file such as `~/.bashrc`. `scripts/download.py` loads it via the shared credential hierarchy and passes it to yt-dlp through the `HTTP_PROXY`/`HTTPS_PROXY` environment variables only; the URL is deliberately kept off the command line because proxy URLs usually embed a password and process arguments are readable by other local users. If you previously passed a proxy URL as a command-line argument anywhere, rotate that password.
 
 ## Usage
 

@@ -48,6 +48,12 @@ Use camofox-only when only checking specs/availability and price currency is irr
 
 To use `--uk-proxy`, configure your own UK residential proxy or adapt the script to your own proxy setup. Do not rely on any embedded credentials.
 
+Set the proxy URL in the environment (`PROXYCHEAP_GB_PROXY`, or `IPROYAL_UK_PROXY` /
+`IPROYAL_GB_PROXY` as fallbacks). The old `--proxy-url` flag still works but is
+deprecated: proxy URLs usually embed a password, and command-line arguments are
+visible to other local users and may be kept in shell history. Rotate any proxy
+password that has been passed this way.
+
 ---
 
 ## What gets extracted per product
