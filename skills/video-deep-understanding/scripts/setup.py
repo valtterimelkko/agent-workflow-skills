@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Load shared credential helper (env var → ~/.bashrc fallback)
+# Load shared credential helper (env var → per-skill .env → ~/.bashrc fallback)
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'shared'))
 from credentials import load_credential  # type: ignore
 
@@ -68,12 +68,14 @@ def _check_binaries() -> list[str]:
 
 
 def _have_api_key() -> bool:
-    key = load_credential("OPENAI_API_KEY", required=False)
+    # The config file is the key source this installer tells people to edit, so
+    # it must be consulted before the ~/.bashrc fallback.
+    key = load_credential("OPENAI_API_KEY", required=False, config_file=CONFIG_FILE)
     return bool(key)
 
 
 def _have_proxy() -> bool:
-    proxy = load_credential("REDDIT_PROXY_URL", required=False)
+    proxy = load_credential("REDDIT_PROXY_URL", required=False, config_file=CONFIG_FILE)
     return bool(proxy)
 
 

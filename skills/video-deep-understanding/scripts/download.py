@@ -7,26 +7,49 @@ transcribe.py can parse them without needing Whisper.
 Uses a residential proxy (REDDIT_PROXY_URL) when available to bypass YouTube
 bot detection, loading credentials via the shared credential hierarchy.
 
-Successful URL downloads are cached in the system temp directory so focused
-follow-up runs can reuse the local file instead of re-downloading the source.
+Successful URL downloads are cached in the per-user cache directory
+($XDG_CACHE_HOME or ~/.cache/video-deep-understanding) so focused follow-up runs
+can reuse the local file instead of re-downloading the source. The index is
+written atomically with 0600 permissions and only trusted when it is a regular
+file owned by the current user.
 """
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
-# Load shared credential helper (env var → ~/.bashrc fallback)
+# Load shared credential helper (env var → per-skill .env → ~/.bashrc fallback)
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'shared'))
 from credentials import load_credential  # type: ignore
 
 
+def video_config_file() -> Path:
+    """The per-skill config file that scripts/setup.py scaffolds and README documents."""
+    return Path.home() / ".config" / "video-deep-understanding" / ".env"
+
+
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv"}
-CACHE_ROOT = Path(tempfile.gettempdir()) / "video-deep-understanding-cache"
+
+
+def _cache_root() -> Path:
+    """Per-user cache directory (``$XDG_CACHE_HOME`` or ``~/.cache``).
+
+    A fixed directory under the shared temp dir would let another local user
+    pre-create the index or symlink it, poisoning later downloads.
+    """
+    base = os.environ.get("XDG_CACHE_HOME")
+    root = Path(base) if base else Path.home() / ".cache"
+    return root / "video-deep-understanding"
+
+
+CACHE_ROOT = _cache_root()
 CACHE_INDEX_PATH = CACHE_ROOT / "index.json"
 
 
@@ -80,40 +103,92 @@ def _pick_video(out_dir: Path) -> Path | None:
 
 def _get_proxy_url() -> str | None:
     """Load residential proxy URL via shared credential loader."""
+    config_file = video_config_file()
     try:
-        return load_credential('VIDEO_PROXY_URL', required=False) or load_credential('REDDIT_PROXY_URL', required=False)  # type: ignore
+        return load_credential('VIDEO_PROXY_URL', required=False, config_file=config_file) or load_credential('REDDIT_PROXY_URL', required=False, config_file=config_file)  # type: ignore
     except Exception:
         return None
 
 
 def _read_cache_index() -> dict[str, dict]:
+    """Read the cache index, failing closed on untrusted file metadata.
+
+    The index is only trusted when it is a regular file (never a symlink),
+    owned by the current user and not writable by group or other. Anything
+    unexpected is treated as an empty cache.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        return json.loads(CACHE_INDEX_PATH.read_text())
-    except Exception:
+        fd = os.open(CACHE_INDEX_PATH, flags)
+    except OSError:
         return {}
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return {}
+        if st.st_uid != os.getuid() or st.st_mode & 0o022:
+            return {}
+        with os.fdopen(fd, encoding="utf-8") as handle:
+            fd = -1
+            loaded = json.load(handle)
+        return loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError):
+        return {}
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def _write_cache_index(index: dict[str, dict]) -> None:
-    CACHE_ROOT.mkdir(parents=True, exist_ok=True)
-    CACHE_INDEX_PATH.write_text(json.dumps(index, indent=2))
+    """Write the index atomically with 0600 permissions in a 0700 directory."""
+    CACHE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".index-", dir=CACHE_ROOT)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = -1
+            json.dump(index, handle, indent=2)
+        # os.replace swaps the directory entry itself, so a pre-planted symlink
+        # at the index path is replaced rather than followed.
+        os.replace(tmp_path, CACHE_INDEX_PATH)
+        tmp_path = None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        if tmp_path is not None and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+
+
+def _trusted_cached_file(path: str | None) -> Path | None:
+    """Return the path only when it is a regular file the current user owns."""
+    if not path:
+        return None
+    try:
+        candidate = Path(path)
+        st = candidate.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+        return None
+    if st.st_mode & 0o022:
+        return None
+    return candidate
 
 
 def get_cached_download(url: str) -> dict | None:
     entry = _read_cache_index().get(url)
-    if not entry:
+    if not isinstance(entry, dict):
         return None
 
-    video_path = entry.get("video_path")
-    subtitle_path = entry.get("subtitle_path")
-    if not video_path or not Path(video_path).exists():
+    video = _trusted_cached_file(entry.get("video_path"))
+    subtitle = _trusted_cached_file(entry.get("subtitle_path"))
+    if video is None:
         return None
-    if subtitle_path and not Path(subtitle_path).exists():
-        subtitle_path = None
 
     info = entry.get("info") or {"url": url}
     return {
-        "video_path": str(Path(video_path).resolve()),
-        "subtitle_path": str(Path(subtitle_path).resolve()) if subtitle_path else None,
+        "video_path": str(video.resolve()),
+        "subtitle_path": str(subtitle.resolve()) if subtitle else None,
         "info": info,
         "downloaded": False,
         "cache_hit": True,

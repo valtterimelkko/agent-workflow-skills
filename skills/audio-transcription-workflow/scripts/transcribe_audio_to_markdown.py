@@ -34,7 +34,7 @@ DEFAULT_CLEANUP_MODEL = "openai/gpt-5-nano"
 DEFAULT_WHISPER_URL_FALLBACK = "http://localhost:9000/asr"
 DEFAULT_OPENAI_MODEL_FALLBACK = "gpt-4o-mini-transcribe"
 WORKFLOW_NAME = "local_whisper_primary_openai_fallback_openrouter_cleanup"
-LOCK_PATH = "/tmp/audio-transcription-workflow.whisper.lock"
+LOCK_NAME = "whisper.lock"
 LEGACY_ENV_PATH = os.getenv("AUDIO_TRANSCRIPTION_LEGACY_ENV")
 VOICEBOT_ENV_PATH = Path(LEGACY_ENV_PATH) if LEGACY_ENV_PATH else None
 SHARED_CREDENTIALS_PATH = Path(__file__).resolve().parents[3] / "shared" / "credentials.py"
@@ -135,16 +135,42 @@ class OpenRouterCleanupError(TranscriptionWorkflowError):
     """Raised when OpenRouter cleanup fails."""
 
 
+def whisper_lock_path() -> Path:
+    """Per-user lock path inside the runtime (or a per-UID temp) directory."""
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime_dir:
+        base = Path(runtime_dir)
+    else:
+        base = Path(tempfile.gettempdir()) / f"audio-transcription-workflow-{os.getuid()}"
+    return base / LOCK_NAME
+
+
 @contextmanager
 def whisper_lock() -> Any:
-    """Serialize Whisper access to avoid CPU contention."""
-    Path(LOCK_PATH).parent.mkdir(parents=True, exist_ok=True)
-    with open(LOCK_PATH, "w", encoding="utf-8") as lock_file:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    """Serialize Whisper access to avoid CPU contention.
+
+    The lock lives in the per-user runtime directory (``$XDG_RUNTIME_DIR``) or,
+    when that is unset, in a per-UID directory under the temp dir. A fixed
+    shared ``/tmp`` pathname would let another local user pre-create a symlink
+    and have this process truncate its target; the lock is therefore opened
+    with ``O_NOFOLLOW`` and created ``0600``, so a planted symlink fails closed.
+    """
+    lock_path = whisper_lock_path()
+    lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "r+", encoding="utf-8") as lock_file:
+            fd = -1
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def now_iso() -> str:

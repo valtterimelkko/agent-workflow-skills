@@ -151,7 +151,7 @@ That means cleanup should usually work even when an agent has not been explicitl
 
 ## Behaviour notes
 
-- The script serialises Whisper access with a local file lock to avoid CPU-heavy concurrent Whisper requests.
+- The script serialises Whisper access with a local file lock to avoid CPU-heavy concurrent Whisper requests. The lock lives in the per-user runtime directory (`$XDG_RUNTIME_DIR/whisper.lock`, or a per-UID directory under the temp dir when that is unset), is created `0600` and is opened with `O_NOFOLLOW`, so another local user cannot pre-create a symlink and have the script truncate its target.
 - If Whisper fails and `OPENAI_API_KEY` is missing, that file fails.
 - If OpenRouter cleanup fails or no OpenRouter key can be resolved from the environment / shell startup file / optional legacy dotenv fallback, the script still writes markdown using the raw transcript and records a warning in metadata and in the manifest.
 - `WHISPER_URL` is intentionally not pulled from any legacy dotenv fallback, because those files may contain hostnames that are wrong for direct host-side agent use.

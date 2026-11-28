@@ -97,7 +97,7 @@ If you already watched the same video in this session and still have the relevan
 If the user is asking about a named concept, workflow stage, UI element, or "the part where...", do **not** start with a sparse full-video frame scan on a long video. Search the transcript first.
 
 ### 2. Automatic cache reuse
-Successful URL downloads are cached in the system temp directory. Follow-up runs on the same URL will reuse the cached local copy when possible. This reduces repeated YouTube failures and saves time.
+Successful URL downloads are cached in the per-user cache directory (`$XDG_CACHE_HOME/video-deep-understanding`, or `~/.cache/video-deep-understanding` by default), created `0700` with a `0600` index. Follow-up runs on the same URL will reuse the cached local copy when possible. This reduces repeated YouTube failures and saves time. An index or media file that is not a regular file owned by the current user is ignored (and re-downloaded), so a planted symlink cannot substitute media.
 
 ### 3. Transcript match windows
 When `--find` is used, the script emits:
