@@ -9,8 +9,12 @@ with specifications and prompts for each asset to be generated.
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Dict, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from asset_paths import validate_asset_id  # noqa: E402
 
 
 def load_style_guide(path: str) -> Dict:
@@ -245,7 +249,9 @@ def create_asset_plan(style_guide: Dict, requirements: Dict) -> Dict:
     
     for req in requirements.get('assets', []):
         asset_type = req.get('type', 'icon')
-        asset_id = req.get('name', f'asset_{len(assets)}')
+        # The plan is untrusted input: the id becomes a directory name and a
+        # filename prefix, so reject traversal before it reaches the filesystem.
+        asset_id = validate_asset_id(req.get('name', f'asset_{len(assets)}'))
         
         # Generate appropriate prompt
         prompt_creators = {
@@ -408,7 +414,11 @@ def main():
     
     # Create asset plan
     print("\n🎨 Creating asset plan...")
-    asset_plan = create_asset_plan(style_guide, requirements)
+    try:
+        asset_plan = create_asset_plan(style_guide, requirements)
+    except ValueError as e:
+        print(f"❌ Invalid asset requirements: {e}")
+        return 1
     
     # Save asset plan
     output_path = Path(args.output)

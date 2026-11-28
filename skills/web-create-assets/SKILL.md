@@ -123,6 +123,12 @@ python3 scripts/create_asset_plan.py \
 }
 ```
 
+Each `name` becomes the asset ID, a directory name and a filename prefix, so it
+must be a plain slug: letters, digits, dot, underscore and hyphen only
+(`^[A-Za-z0-9._-]+$`). Path separators, spaces, `.`/`..` and dot segments are
+rejected. Both scripts also resolve every output path and refuse to create or
+write anything outside the requested output directory.
+
 ### Asset Plan Output
 
 ```json

@@ -14,6 +14,11 @@ Search for YouTube videos using the YouTube Data API v3. Find videos by query ac
 export YOUTUBE_API_KEY="your-api-key-here"
 ```
 
+Prefer the environment over the `--api-key` flag. The flag still works but is
+deprecated: command-line arguments are visible to other local users through
+process listings and are often kept in shell history, so rotate any key that has
+been passed that way.
+
 Get one from [Google Cloud Console](https://console.cloud.google.com/): Create project → Enable YouTube Data API v3 → Create API Key.
 
 **Daily quota**: 10,000 units (each search ≈ 100 units, channel resolution ≈ 1 unit, playlist fetch ≈ 1 unit).

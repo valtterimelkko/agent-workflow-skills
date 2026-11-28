@@ -112,3 +112,11 @@ Save crawled content in a file with clear source markers, for example:
 ## Optional local integrations
 
 This public extraction keeps optional Browserless reference material and example scripts for cases where a local or paid browser-automation escalation path is useful. Those extras are optional and require your own `BROWSERLESSIO_API_KEY` if you choose to use them. They are not required for the core skill.
+
+The bundled Browserless scripts send the token as an `Authorization: Bearer` header,
+redact it from errors before logging or saving output, and never store operational
+exceptions as page content. `crawl_browserless_protected.py` keeps session cookies
+in memory by default: persistence is opt-in (`BROWSERLESS_SESSION_SAVE=1`, or an
+explicit session path as the 4th argument), writes to a user-private state directory
+with `0600` permissions and atomic replace, and the saved file is a secret — never
+commit it (`.browserless_session.json` is gitignored for older workflows).

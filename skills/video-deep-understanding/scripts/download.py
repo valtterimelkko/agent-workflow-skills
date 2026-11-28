@@ -191,8 +191,9 @@ def download_url(url: str, out_dir: Path) -> dict:
     env = dict(subprocess.os.environ)
     proxy_url = _get_proxy_url()
     if proxy_url:
-        cmd.insert(1, "--proxy")
-        cmd.insert(2, proxy_url)
+        # The proxy URL usually embeds user:password, so it travels only in the
+        # environment (yt-dlp honours HTTP_PROXY/HTTPS_PROXY) and never on the
+        # command line, where other local users could read it from /proc.
         env["HTTP_PROXY"] = proxy_url
         env["HTTPS_PROXY"] = proxy_url
         print(f"[vdu] using residential proxy for download", file=sys.stderr)

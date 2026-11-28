@@ -15,23 +15,73 @@ Features:
 import requests
 import json
 import os
+import re
 import sys
+import tempfile
 import time
 import random
 from urllib.parse import urljoin, urlparse
 
-# Configuration
-BASE_URL = sys.argv[1] if len(sys.argv) > 1 else "https://example.com"
-MAX_DEPTH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
-OUTPUT_FILE = sys.argv[3] if len(sys.argv) > 3 else "crawled-content.md"
-SESSION_FILE = sys.argv[4] if len(sys.argv) > 4 else ".browserless_session.json"
+# Configuration (argv is read in main() so importing the module has no
+# side effects beyond resolving the opt-in session path).
+BASE_URL = "https://example.com"
+MAX_DEPTH = 1
+OUTPUT_FILE = "crawled-content.md"
 
 API_KEY = os.environ.get('BROWSERLESSIO_API_KEY')
-if not API_KEY:
-    print("Error: BROWSERLESSIO_API_KEY environment variable not set")
-    sys.exit(1)
 
-BROWSERLESS_URL = f"https://production-sfo.browserless.io/browserql?token={API_KEY}"
+# The token travels in the Authorization header, never in the URL query string,
+# so it cannot be captured by proxy logs, HTTP error text or request traces.
+BROWSERLESS_URL = "https://production-sfo.browserless.io/browserql"
+BROWSERLESS_FUNCTION_URL = "https://production-sfo.browserless.io/function"
+REDACTED = "<redacted>"
+
+
+def _state_dir():
+    """User-private state directory for the saved browser session."""
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(
+        os.path.expanduser("~"), ".local", "state"
+    )
+    return os.path.join(base, "browserless-crawler")
+
+
+DEFAULT_SESSION_FILE = os.path.join(_state_dir(), "session.json")
+# Session files hold authenticated cookies. Persistence is opt-in: either set
+# BROWSERLESS_SESSION_SAVE=1 or pass an explicit session path as the 4th argument.
+_EXPLICIT_SESSION_ARG = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else None
+SESSION_FILE = (
+    os.environ.get("BROWSERLESS_SESSION_FILE")
+    or _EXPLICIT_SESSION_ARG
+    or DEFAULT_SESSION_FILE
+)
+
+
+def session_saving_enabled():
+    """True only when the user explicitly opted in to persisting cookies."""
+    if _EXPLICIT_SESSION_ARG:
+        return True
+    return os.environ.get("BROWSERLESS_SESSION_SAVE", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
+def redact_secrets(text):
+    """Strip the Browserless token (and any token= query value) from text."""
+    if text is None:
+        return None
+    redacted = str(text)
+    if API_KEY:
+        redacted = redacted.replace(API_KEY, REDACTED)
+    # Defence in depth: also catch a rotated or unrelated token echoed in an error.
+    return re.sub(r'(?i)(token=)[^\s&\'\"]+', r'\1' + REDACTED, redacted)
+
+
+def browserless_headers(content_type="application/json"):
+    """Request headers carrying the API token out of band."""
+    return {
+        'Content-Type': content_type,
+        'Authorization': f'Bearer {API_KEY}',
+    }
 
 
 def normalize_url(url, base=BASE_URL):
@@ -57,10 +107,12 @@ def is_valid_page(url):
 
 
 def load_session():
-    """Load previous session cookies if available."""
+    """Load previous session cookies, but only when persistence was opted in."""
+    if not session_saving_enabled():
+        return {}
     if os.path.exists(SESSION_FILE):
         try:
-            with open(SESSION_FILE, 'r') as f:
+            with open(SESSION_FILE, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except Exception:
             return {}
@@ -68,18 +120,42 @@ def load_session():
 
 
 def save_session(cookies, local_storage=None):
-    """Save session for reuse."""
+    """Save the session for reuse in the user-private state directory.
+
+    Writes atomically (temp file + os.replace) with 0600 permissions so a
+    crashed run cannot leave a truncated cookie jar and no other local user can
+    read the cookies. Returns True only when a file was actually written.
+    """
+    if not session_saving_enabled():
+        return False
+
     session = {}
     if cookies:
         session['cookies'] = cookies
     if local_storage:
         session['localStorage'] = local_storage
-    
+
+    directory = os.path.dirname(os.path.abspath(SESSION_FILE)) or "."
+    tmp_path = None
     try:
-        with open(SESSION_FILE, 'w') as f:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".browserless-session-", dir=directory)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(session, f)
+        # os.replace overwrites the destination name itself, so a pre-planted
+        # symlink is replaced rather than followed.
+        os.replace(tmp_path, SESSION_FILE)
+        tmp_path = None
+        return True
     except Exception as e:
-        print(f"  Warning: Could not save session: {e}")
+        print(f"  Warning: Could not save session: {redact_secrets(e)}")
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        return False
 
 
 def crawl_page_browserql(url, session=None):
@@ -121,6 +197,7 @@ def crawl_page_browserql(url, session=None):
     try:
         response = requests.post(
             BROWSERLESS_URL,
+            headers=browserless_headers(),
             json={"query": query, "variables": variables},
             timeout=70
         )
@@ -132,7 +209,8 @@ def crawl_page_browserql(url, session=None):
             error_msg = result['errors'][0].get('message', 'Unknown error')
             return {
                 'url': url,
-                'text': f"BrowserQL Error: {error_msg}",
+                'text': '',
+                'error': redact_secrets(f"BrowserQL Error: {error_msg}"),
                 'links': set(),
                 'success': False,
                 'title': '',
@@ -144,7 +222,8 @@ def crawl_page_browserql(url, session=None):
         if not data:
             return {
                 'url': url,
-                'text': "Error: No data returned from BrowserQL",
+                'text': '',
+                'error': "No data returned from BrowserQL",
                 'links': set(),
                 'success': False,
                 'title': '',
@@ -177,16 +256,19 @@ def crawl_page_browserql(url, session=None):
     except requests.exceptions.Timeout:
         return {
             'url': url,
-            'text': "Error: Request timeout (70s)",
+            'text': '',
+            'error': "Request timeout (70s)",
             'links': set(),
             'success': False,
             'title': '',
             'cookies': []
         }
     except Exception as e:
+        # Operational exceptions are never page content and never carry the token.
         return {
             'url': url,
-            'text': f"Error: {str(e)}",
+            'text': '',
+            'error': redact_secrets(e),
             'links': set(),
             'success': False,
             'title': '',
@@ -281,7 +363,8 @@ export default async function ({{ page, context }}) {{
     return {{
       data: {{
         title: "",
-        text: "Error: " + error.message,
+        text: "",
+        error: error.message,
         links: [],
         cookies: [],
         hasCaptcha: false
@@ -294,8 +377,8 @@ export default async function ({{ page, context }}) {{
     
     try:
         response = requests.post(
-            f"https://production-sfo.browserless.io/function?token={API_KEY}",
-            headers={'Content-Type': 'application/javascript'},
+            BROWSERLESS_FUNCTION_URL,
+            headers=browserless_headers(content_type='application/javascript'),
             data=puppeteer_code,
             timeout=70
         )
@@ -303,6 +386,17 @@ export default async function ({{ page, context }}) {{
         
         result = response.json()
         data = result.get('data', {})
+
+        if data.get('error'):
+            return {
+                'url': url,
+                'text': '',
+                'error': redact_secrets(data['error']),
+                'links': set(),
+                'success': False,
+                'title': '',
+                'cookies': []
+            }
         
         # Process links
         internal_links = set()
@@ -315,15 +409,17 @@ export default async function ({{ page, context }}) {{
             'url': url,
             'text': data.get('text', ''),
             'links': internal_links,
-            'success': 'Error:' not in data.get('text', ''),
+            'success': True,
             'title': data.get('title', ''),
             'cookies': data.get('cookies', [])
         }
         
     except Exception as e:
+        # Operational exceptions are never page content and never carry the token.
         return {
             'url': url,
-            'text': f"Error: {str(e)}",
+            'text': '',
+            'error': redact_secrets(e),
             'links': set(),
             'success': False,
             'title': '',
@@ -343,11 +439,63 @@ def crawl_page(url, session=None, use_browserql=True):
     return crawl_page_function_api(url, session)
 
 
+def write_markdown(crawled, depth_map, output_file, pages_with_captcha=0, session_file=None):
+    """Write the crawl report, redacting credentials and separating operational errors."""
+    session_file = SESSION_FILE if session_file is None else session_file
+    with open(output_file, 'w', encoding='utf-8') as f:
+        f.write(f"# Crawled Content - {redact_secrets(BASE_URL)}\n\n")
+        f.write(f"**Max Depth:** {MAX_DEPTH}\n")
+        f.write(f"**Pages Crawled:** {len(crawled)}\n")
+        f.write(f"**Method:** Browserless.io (Protected Mode)\n")
+        f.write(f"**CAPTCHA Encounters:** {pages_with_captcha}\n")
+        f.write(f"**Session File:** {redact_secrets(session_file)}\n\n")
+        f.write("---\n\n")
+        
+        for url in sorted(crawled.keys()):
+            page = crawled[url]
+            f.write(f"## {url}\n\n")
+            f.write(f"**Depth:** {depth_map[url]}\n")
+            f.write(f"**Status:** {'Success' if page['success'] else 'Failed'}\n")
+            if page['title']:
+                f.write(f"**Title:** {page['title']}\n")
+            f.write("\n")
+            
+            if page['links']:
+                f.write(f"**Links ({len(page['links'])}):**\n")
+                for link in sorted(page['links'])[:20]:
+                    f.write(f"- {link}\n")
+                f.write("\n")
+
+            error = page.get('error')
+            if error:
+                f.write(f"**Error:** {redact_secrets(error)}\n\n")
+
+            text = redact_secrets(page.get('text') or '')
+            if text:
+                f.write("**Content:**\n\n```\n")
+                f.write(text)
+                f.write("\n```\n\n")
+
+            f.write("---\n\n")
+
+
 def main():
+    global BASE_URL, MAX_DEPTH, OUTPUT_FILE
+    BASE_URL = sys.argv[1] if len(sys.argv) > 1 else "https://example.com"
+    MAX_DEPTH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    OUTPUT_FILE = sys.argv[3] if len(sys.argv) > 3 else "crawled-content.md"
+
+    if not API_KEY:
+        print("Error: BROWSERLESSIO_API_KEY environment variable not set")
+        sys.exit(1)
+
     print(f"Crawling with Browserless.io (Protected Mode): {BASE_URL}")
     print(f"Max depth: {MAX_DEPTH}")
     print(f"Output: {OUTPUT_FILE}")
-    print(f"Session file: {SESSION_FILE}")
+    if session_saving_enabled():
+        print(f"Session file: {SESSION_FILE} (cookies are sensitive; keep this file private)")
+    else:
+        print("Session persistence: disabled (set BROWSERLESS_SESSION_SAVE=1 or pass a session path to enable)")
     print()
     
     # Load previous session
@@ -374,10 +522,10 @@ def main():
         page_data = crawl_page(url, session, use_browserql=True)
         crawled[url] = page_data
         
-        # Save session cookies for next request
+        # Keep cookies for the next request in this run, and persist only if opted in
         if page_data.get('cookies'):
             save_session(page_data['cookies'])
-            session = load_session()
+            session = {'cookies': page_data['cookies']}
         
         if page_data['success']:
             print(f"  ✓ Success: {page_data['title'][:60]}... ({len(page_data['links'])} links)")
@@ -393,7 +541,7 @@ def main():
                         to_crawl.add(link)
                         depth_map[link] = current_depth + 1
         else:
-            print(f"  ✗ Failed: {page_data['text'][:100]}")
+            print(f"  ✗ Failed: {redact_secrets(page_data.get('error', ''))[:100]}")
         
         # Random delay between requests to avoid rate limiting
         if to_crawl:
@@ -403,36 +551,20 @@ def main():
     print(f"\n{'='*50}")
     print(f"Crawled {len(crawled)} pages")
     print(f"Pages with CAPTCHA: {pages_with_captcha}")
-    print(f"Session saved to: {SESSION_FILE}")
+    if session_saving_enabled():
+        print(f"Session saved to: {SESSION_FILE}")
+    else:
+        print("Session persistence disabled; no cookies were written to disk")
     
     # Write to file
-    with open(OUTPUT_FILE, 'w', encoding='utf-8') as f:
-        f.write(f"# Crawled Content - {BASE_URL}\n\n")
-        f.write(f"**Max Depth:** {MAX_DEPTH}\n")
-        f.write(f"**Pages Crawled:** {len(crawled)}\n")
-        f.write(f"**Method:** Browserless.io (Protected Mode)\n")
-        f.write(f"**CAPTCHA Encounters:** {pages_with_captcha}\n")
-        f.write(f"**Session File:** {SESSION_FILE}\n\n")
-        f.write("---\n\n")
-        
-        for url in sorted(crawled.keys()):
-            page = crawled[url]
-            f.write(f"## {url}\n\n")
-            f.write(f"**Depth:** {depth_map[url]}\n")
-            f.write(f"**Status:** {'Success' if page['success'] else 'Failed'}\n")
-            if page['title']:
-                f.write(f"**Title:** {page['title']}\n")
-            f.write("\n")
-            
-            if page['links']:
-                f.write(f"**Links ({len(page['links'])}):**\n")
-                for link in sorted(page['links'])[:20]:
-                    f.write(f"- {link}\n")
-                f.write("\n")
-            
-            f.write("**Content:**\n\n```\n")
-            f.write(page['text'])
-            f.write("\n```\n\n---\n\n")
+    session_note = SESSION_FILE if session_saving_enabled() else "not saved (persistence disabled)"
+    write_markdown(
+        crawled,
+        depth_map,
+        OUTPUT_FILE,
+        pages_with_captcha=pages_with_captcha,
+        session_file=session_note,
+    )
     
     print(f"Saved to: {OUTPUT_FILE}")
 
