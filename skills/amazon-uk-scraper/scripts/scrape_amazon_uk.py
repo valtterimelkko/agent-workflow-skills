@@ -544,7 +544,8 @@ def resolve_proxy_url(args) -> str:
 
 
 def main():
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
 
     if not args.asins and not args.search:
         parser.print_help()

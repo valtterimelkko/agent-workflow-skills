@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FAKE_PROXY = "http://fake-user:fake-pass@proxy.example:8000"
 FAKE_KEY = "sk-test-FAKE-youtube-key-0000"
@@ -115,3 +117,17 @@ def test_amazon_environment_proxy_does_not_warn(capsys):
     module.resolve_proxy_url(args)
 
     assert capsys.readouterr().err == ""
+
+
+def test_amazon_with_no_arguments_prints_help_instead_of_crashing(monkeypatch, capsys):
+    module = load_script(
+        REPO_ROOT / "skills" / "amazon-uk-scraper" / "scripts" / "scrape_amazon_uk.py",
+        "amazon_scraper_noargs_under_test",
+    )
+    monkeypatch.setattr(sys, "argv", ["scrape_amazon_uk.py"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        module.main()
+
+    assert exit_info.value.code == 1
+    assert "usage:" in capsys.readouterr().out
