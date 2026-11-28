@@ -23,6 +23,47 @@ Required:
 
 The capture script uses puppeteer's bundled Chromium browser.
 
+## Browser sandbox
+
+`capture.js` visits arbitrary authenticated dashboard pages, so Chromium keeps its own
+sandbox: a renderer exploit — a hostile widget or a compromised third-party script on a
+captured page — then has to break out of the sandbox as well before it reaches the
+adopter's account. Three things follow.
+
+1. **Run as a non-root user.** Chromium cannot keep its sandbox as root, so the script
+   refuses to start when the effective uid is 0 and prints how to proceed. Capturing as
+   your normal user is the supported path.
+2. **The sandbox is never disabled silently.** For constrained containers there is one
+   explicit opt-out: `CAPTURE_ALLOW_NO_SANDBOX=1`. Every run with it prints a loud
+   warning and passes `--no-sandbox --disable-setuid-sandbox`. Treat it as a last resort
+   in a disposable container that holds nothing you care about — not as a way to make the
+   script "just work".
+3. **Hosts that restrict user namespaces need an AppArmor profile.** Chromium's sandbox
+   creates a user namespace. On Ubuntu 23.10 and later (including this project's own
+   host), `cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns` returns `1`, and an
+   unprivileged Chromium cannot create that namespace until an AppArmor profile allows
+   it. That is an administrator change: a profile for the browser binary that grants
+   `userns,`, for example `/etc/apparmor.d/chrome`:
+
+   ```
+   abi <abi/4.0>,
+   include <tunables/global>
+
+   profile chrome /opt/google/chrome/chrome flags=(unconfined) {
+     userns,
+
+     include if exists <local/chrome>
+   }
+   ```
+
+   then `sudo apparmor_parser -r /etc/apparmor.d/chrome` (use your own binary's path, for
+   example `/usr/bin/chromium`). Without the profile, a sandboxed launch fails with a
+   Chromium sandbox error. That failure is deliberate: fix the host, do not reach for the
+   opt-out.
+
+**Checking that the sandbox is on:** while a capture runs, `pgrep -af -- '--no-sandbox'`
+prints nothing. The script's own stderr also says when the opt-out is active.
+
 ## Quick Start
 
 Basic single-page screenshot capture:
@@ -301,6 +342,21 @@ npm install puppeteer
 2. Check network connectivity
 3. Verify the URL is accessible
 4. Try disabling same-origin restriction temporarily for testing
+
+### Chromium Refuses to Start (Sandbox)
+
+**Symptom**: the script exits with a message about the sandbox, root, or
+`CAPTURE_ALLOW_NO_SANDBOX`, or Chromium fails to start with a sandbox error.
+
+**Solutions**, in order:
+
+1. Run the capture as a non-root user (the default path; see [Browser sandbox](#browser-sandbox))
+2. On a host that restricts unprivileged user namespaces, install the AppArmor profile
+   described in [Browser sandbox](#browser-sandbox) and reload it
+3. Only in a disposable container, with your eyes open: `CAPTURE_ALLOW_NO_SANDBOX=1 node scripts/capture.js ...`
+
+Do not treat `CAPTURE_ALLOW_NO_SANDBOX=1` as the normal fix: it removes the layer that
+contains a malicious dashboard page.
 
 ### Links Not Being Followed
 
