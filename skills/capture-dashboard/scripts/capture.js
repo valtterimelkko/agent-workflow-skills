@@ -14,6 +14,12 @@
  *   - Safety filters (automatically excludes logout, delete, etc.)
  *   - Graceful error handling with partial results
  *
+ * ENVIRONMENT:
+ *   CAPTURE_ALLOW_NO_SANDBOX=1  Last-resort escape hatch that disables
+ *                              Chromium's own sandbox. Never a default; warns
+ *                              loudly on every run. See SKILL.md, "Browser
+ *                              sandbox".
+ *
  * OUTPUT:
  *   JSON output with capture status and file paths:
  *   {
@@ -53,6 +59,67 @@ try {
     error_code: 'DEPENDENCY_MISSING'
   }));
   process.exit(1);
+}
+
+/**
+ * Chromium sandbox policy
+ *
+ * Chromium's own sandbox is what keeps a renderer exploit (a hostile dashboard
+ * page, third-party widget or compromised CDN script) inside the browser
+ * process instead of in the adopter's account. It therefore stays on.
+ *
+ * Two consequences are deliberate:
+ *   - Chromium cannot keep its sandbox as root, so a root run is refused here
+ *     with an actionable message rather than by Chromium's own cryptic error;
+ *   - the escape hatch for constrained containers is an explicit environment
+ *     flag, CAPTURE_ALLOW_NO_SANDBOX=1, which is loudly warned about on every
+ *     run. It is never selected by default and never silently.
+ */
+const NO_SANDBOX_ENV = 'CAPTURE_ALLOW_NO_SANDBOX';
+
+// Resource choices, not isolation changes: /dev/shm is often tiny in containers.
+const BASE_LAUNCH_ARGS = ['--disable-dev-shm-usage'];
+
+const UNSAFE_LAUNCH_ARGS = ['--no-sandbox', '--disable-setuid-sandbox'];
+
+/**
+ * Decide how to launch Chromium.
+ *
+ * Returns { args, allowNoSandbox } for a launchable plan, { refusal } when the
+ * sandbox cannot be kept and the operator has not opted out, or a plan that
+ * carries a loud warning when they have.
+ *
+ * @param {object} [options]
+ * @param {object} [options.env] - environment to read (default process.env)
+ * @param {number|null} [options.uid] - effective uid (default the real one)
+ */
+function browserLaunchPlan(options = {}) {
+  const env = options.env || process.env;
+  const uid = options.uid !== undefined
+    ? options.uid
+    : (typeof process.getuid === 'function' ? process.getuid() : null);
+
+  if (env[NO_SANDBOX_ENV] === '1') {
+    return {
+      args: [...BASE_LAUNCH_ARGS, ...UNSAFE_LAUNCH_ARGS],
+      allowNoSandbox: true,
+      warning: `WARNING: ${NO_SANDBOX_ENV}=1 disables Chromium's own sandbox while it visits `
+        + 'arbitrary authenticated dashboard pages. A malicious page could escape the browser '
+        + 'process into your account. Use this only in a constrained container, never as a '
+        + 'default (see SKILL.md, "Browser sandbox").'
+    };
+  }
+
+  if (uid === 0) {
+    return {
+      refusal: 'refusing to start Chromium as root: root cannot keep Chromium\'s sandbox. '
+        + 'Run capture.js as a non-root user, or set '
+        + `${NO_SANDBOX_ENV}=1 to disable the sandbox deliberately and run unsandboxed `
+        + '(see SKILL.md, "Browser sandbox").'
+    };
+  }
+
+  return { args: [...BASE_LAUNCH_ARGS], allowNoSandbox: false };
 }
 
 /**
@@ -116,14 +183,18 @@ class DashboardCapturer {
    */
   async initialize() {
     try {
-      // Launch browser
+      // Launch browser with Chromium's sandbox on unless explicitly opted out.
+      const plan = browserLaunchPlan();
+      if (plan.refusal) {
+        throw new Error(plan.refusal);
+      }
+      if (plan.warning) {
+        console.error(plan.warning);
+      }
+
       this.browser = await puppeteer.launch({
         headless: true,
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--disable-dev-shm-usage'
-        ]
+        args: plan.args
       });
 
       this.page = await this.browser.newPage();
@@ -573,6 +644,11 @@ OPTIONS:
   --no-crawl            Disable crawling, only capture landing page
   --help, -h            Show this help message
 
+ENVIRONMENT:
+  CAPTURE_ALLOW_NO_SANDBOX=1
+                        Disable Chromium's own sandbox (last resort; warns loudly).
+                        Without it the browser runs sandboxed and root is refused.
+
 CONFIGURATION FILE FORMAT:
   {
     "cookies": "./cookies.json",
@@ -671,4 +747,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { DashboardCapturer };
+module.exports = { DashboardCapturer, browserLaunchPlan, NO_SANDBOX_ENV };

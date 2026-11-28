@@ -400,13 +400,13 @@ node -e "console.log(JSON.stringify(JSON.parse(require('fs').readFileSync('cooki
    await this.page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
    ```
 
-3. **Enable additional features**:
+3. **Enable additional features** — keep isolation flags out of debugging recipes.
+   Chromium keeps its sandbox, and a root run is refused; a constrained container may set
+   `CAPTURE_ALLOW_NO_SANDBOX=1` in the environment instead (it warns loudly). See
+   [../SKILL.md](../SKILL.md), "Browser sandbox".
    ```javascript
    args: [
-     '--no-sandbox',
-     '--disable-setuid-sandbox',
-     '--disable-dev-shm-usage',
-     '--disable-web-security'  // Only for testing
+     '--disable-dev-shm-usage'
    ]
    ```
 
