@@ -153,7 +153,13 @@ python3 scripts/webfetch.py --url "https://example.com" --output content.md
 | `--cache`, `-c` | No | true | Enable/disable 15-minute cache |
 | `--no-cache` | No | - | Disable caching (alias for --cache=false) |
 | `--timeout`, `-t` | No | 10 | Request timeout in seconds |
+| `--insecure` | No | false | Disable TLS certificate verification for this run only; prints a warning, because fetched content can then be modified in transit |
 | `--output`, `-o` | No | - | Save output to file instead of stdout |
+
+TLS certificates are verified by default. Use `--insecure` only for a host whose
+certificate genuinely cannot be validated (an internal self-signed host, say);
+never for public pages, where it lets a network attacker rewrite the content the
+agent then reasons over.
 
 ## Features
 

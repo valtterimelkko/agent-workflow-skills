@@ -13,6 +13,10 @@ Usage:
     python3 ./skills/webfetch-skill/scripts/webfetch.py --url "https://example.com" --url "https://example2.com"
     python3 ./skills/webfetch-skill/scripts/webfetch.py --url "https://example.com" --no-cache
     python3 ./skills/webfetch-skill/scripts/webfetch.py --url "https://example.com" --output content.md
+
+TLS certificates are verified by default. ``--insecure`` disables verification
+for one run only, for a host whose certificate cannot be validated; it prints a
+warning because the fetched content can then be modified in transit.
 """
 
 import argparse
@@ -41,9 +45,11 @@ DEFAULT_USER_AGENT = "Mozilla/5.0 (compatible; OpenCode-Webfetch/1.0)"
 
 
 class WebFetcher:
-    def __init__(self, use_cache=True, timeout=DEFAULT_TIMEOUT):
+    def __init__(self, use_cache=True, timeout=DEFAULT_TIMEOUT, verify=True):
         self.use_cache = use_cache
         self.timeout = timeout
+        # Certificate verification is on unless the caller explicitly opts out.
+        self.verify = verify
         self.headers = {
             "User-Agent": DEFAULT_USER_AGENT,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -89,14 +95,14 @@ class WebFetcher:
         return url
 
     def _fetch_html(self, url):
-        """Fetch HTML content from URL."""
+        """Fetch HTML content from URL, verifying TLS certificates by default."""
         try:
             response = requests.get(
                 url,
                 headers=self.headers,
                 timeout=self.timeout,
                 allow_redirects=True,
-                verify=False
+                verify=self.verify
             )
             response.raise_for_status()
             return response.text, response.url
@@ -295,7 +301,20 @@ Examples:
         help="Print detailed progress messages"
     )
 
+    parser.add_argument(
+        "--insecure",
+        action="store_true",
+        help="Disable TLS certificate verification for this run (unsafe: content can be modified in transit)"
+    )
+
     args = parser.parse_args()
+
+    if args.insecure:
+        print(
+            "[Webfetch] WARNING: --insecure disables TLS certificate verification; "
+            "fetched content can be modified by a network attacker.",
+            file=sys.stderr,
+        )
 
     # Ensure cache directory exists
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -304,7 +323,7 @@ Examples:
         print(f"Error: Maximum {MAX_URLS} URLs allowed", file=sys.stderr)
         sys.exit(1)
 
-    fetcher = WebFetcher(use_cache=args.cache, timeout=args.timeout)
+    fetcher = WebFetcher(use_cache=args.cache, timeout=args.timeout, verify=not args.insecure)
     results = []
 
     if args.verbose:
