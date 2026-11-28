@@ -1,0 +1,6 @@
+# gitleaks: triaged harmless findings (secaudit remediation W0, 2026-11-28).
+# Each was checked against the host's live secret stores: none is a live credential
+# (test fixtures, masking tests, public OAuth client ids, expired or revoked tokens).
+# Format: <commit>:<file>:<rule>:<line> for history, <file>:<rule>:<line> for the current tree.
+61d968b161a9dafb669e58f7866d47de3fdbc277:skills/long-horizon-waiting-strategies/references/claude-code-watch-wake-and-background-watcher.md:generic-api-key:97
+skills/long-horizon-waiting-strategies/references/claude-code-watch-wake-and-background-watcher.md:generic-api-key:97
