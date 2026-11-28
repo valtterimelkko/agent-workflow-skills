@@ -67,14 +67,58 @@ def is_valid_page(url):
     return not url.lower().endswith(excluded)
 
 
+def safe_js_url_literal(url):
+    """Validate a crawl URL and return a JavaScript string literal holding it.
+
+    Crawl targets are untrusted: they include `href` values extracted from
+    crawled pages and redirect targets. They must never be interpolated into
+    JavaScript source, so each URL is validated here and then encoded with
+    json.dumps (JSON string syntax is a subset of JavaScript's).
+
+    Raises ValueError for anything that is not a plain absolute http(s) URL or
+    that carries characters able to break out of a string literal.
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("URL must be a non-empty string")
+    if '"' in url or '\\' in url:
+        raise ValueError("URL contains a quote or backslash")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in url):
+        raise ValueError("URL contains a control character")
+    parsed = urlparse(url)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        raise ValueError("URL must be an absolute http(s) URL")
+    return json.dumps(url, ensure_ascii=True)
+
+
+def is_safe_crawl_url(url):
+    """True when `url` can safely become a crawl target."""
+    try:
+        safe_js_url_literal(url)
+        return True
+    except ValueError:
+        return False
+
+
 def crawl_page(url):
     """Crawl a single page using Browserless.io"""
-    
+
+    try:
+        url_literal = safe_js_url_literal(url)
+    except ValueError as e:
+        return {
+            'url': url,
+            'text': '',
+            'error': f"Invalid crawl URL: {e}",
+            'links': set(),
+            'success': False,
+            'title': ''
+        }
+
     puppeteer_code = f'''
 export default async function ({{ page }}) {{
   try {{
-    // Navigate to page
-    const response = await page.goto("{url}", {{ 
+    // Navigate to page (the URL is a validated JSON string literal, never raw source)
+    const response = await page.goto({url_literal}, {{ 
       waitUntil: "networkidle2", 
       timeout: 30000 
     }});
@@ -247,6 +291,9 @@ def main():
             # Add new links if we haven't reached max depth
             if current_depth < MAX_DEPTH:
                 for link in page_data['links']:
+                    if not is_safe_crawl_url(link):
+                        print(f"  ! Skipping unsafe URL: {link[:80]!r}")
+                        continue
                     if link not in crawled and link not in to_crawl:
                         to_crawl.add(link)
                         depth_map[link] = current_depth + 1

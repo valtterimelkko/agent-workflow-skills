@@ -28,6 +28,26 @@ Never write a raw exception into page content or a crawl report: redact the toke
 first (`str(e).replace(API_KEY, "<redacted>")`) and keep operational errors separate
 from extracted page text. The bundled crawler scripts follow this pattern.
 
+### Crawl URLs are untrusted data, never JavaScript source
+
+Crawl targets include `href` values extracted from crawled pages and redirect
+targets, so they must never be interpolated into the JavaScript sent for remote
+execution. Validate each URL (absolute `http`/`https`, no quotes, backslashes or
+control characters) and embed it as a JSON string literal, whose string syntax
+is a subset of JavaScript's:
+
+```python
+import json
+url_literal = json.dumps(validated_url)
+code = f'''export default async function ({{ page }}) {{
+  await page.goto({url_literal}, {{ waitUntil: "networkidle2" }});
+}}'''
+```
+
+Reject the link and skip it before queuing, rather than sanitising it into
+something the remote browser would still execute. For BrowserQL, pass the URL as
+a GraphQL variable (`variables={"url": url}`), which the service treats as data.
+
 ## Endpoints
 
 ### Function API (Recommended for simple cases)
