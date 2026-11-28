@@ -3,3 +3,6 @@ __pycache__/
 .DS_Store
 
 node_modules/
+
+# Saved Browserless cookies are authenticated session secrets, never commit them.
+.browserless_session.json

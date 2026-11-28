@@ -9,20 +9,40 @@ Requires BROWSERLESSIO_API_KEY environment variable.
 import requests
 import json
 import os
+import re
 import sys
 from urllib.parse import urljoin, urlparse
 
-# Configuration
-BASE_URL = sys.argv[1] if len(sys.argv) > 1 else "https://example.com"
-MAX_DEPTH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
-OUTPUT_FILE = sys.argv[3] if len(sys.argv) > 3 else "crawled-content.md"
+# Configuration (argv is read in main() so importing the module has no side effects)
+BASE_URL = "https://example.com"
+MAX_DEPTH = 1
+OUTPUT_FILE = "crawled-content.md"
 
 API_KEY = os.environ.get('BROWSERLESSIO_API_KEY')
-if not API_KEY:
-    print("Error: BROWSERLESSIO_API_KEY environment variable not set")
-    sys.exit(1)
 
-BROWSERLESS_URL = f"https://production-sfo.browserless.io/function?token={API_KEY}"
+# The token travels in the Authorization header, never in the URL query string,
+# so it cannot be captured by proxy logs, HTTP error text or request traces.
+BROWSERLESS_URL = "https://production-sfo.browserless.io/function"
+REDACTED = "<redacted>"
+
+
+def redact_secrets(text):
+    """Strip the Browserless token (and any token= query value) from text."""
+    if text is None:
+        return None
+    redacted = str(text)
+    if API_KEY:
+        redacted = redacted.replace(API_KEY, REDACTED)
+    # Defence in depth: also catch a rotated or unrelated token echoed in an error.
+    return re.sub(r'(?i)(token=)[^\s&\'\"]+', r'\1' + REDACTED, redacted)
+
+
+def browserless_headers(content_type="application/javascript"):
+    """Request headers carrying the API token out of band."""
+    return {
+        'Content-Type': content_type,
+        'Authorization': f'Bearer {API_KEY}',
+    }
 
 
 def normalize_url(url, base=BASE_URL):
@@ -93,9 +113,10 @@ export default async function ({{ page }}) {{
     return {{
       data: {{
         title: "",
-        text: "Error: " + error.message,
+        text: "",
+        error: error.message,
         links: [],
-        status: "error: " + error.message
+        status: "error"
       }},
       type: "application/json"
     }};
@@ -106,7 +127,7 @@ export default async function ({{ page }}) {{
     try:
         response = requests.post(
             BROWSERLESS_URL,
-            headers={'Content-Type': 'application/javascript'},
+            headers=browserless_headers(),
             data=puppeteer_code,
             timeout=55  # 60 second limit on free tier
         )
@@ -114,6 +135,16 @@ export default async function ({{ page }}) {{
         
         result = response.json()
         data = result.get('data', {})
+
+        if data.get('error'):
+            return {
+                'url': url,
+                'text': '',
+                'error': redact_secrets(data['error']),
+                'links': set(),
+                'success': False,
+                'title': ''
+            }
         
         # Process links
         internal_links = set()
@@ -130,16 +161,65 @@ export default async function ({{ page }}) {{
             'title': data.get('title', '')
         }
     except Exception as e:
+        # Operational exceptions are never page content and never carry the token.
         return {
             'url': url,
-            'text': f"Error: {str(e)}",
+            'text': '',
+            'error': redact_secrets(e),
             'links': set(),
             'success': False,
             'title': ''
         }
 
 
+def write_markdown(crawled, depth_map, output_file, base_url=None):
+    """Write the crawl report, redacting credentials and separating operational errors."""
+    base_url = base_url or BASE_URL
+    with open(output_file, 'w', encoding='utf-8') as f:
+        f.write(f"# Crawled Content - {redact_secrets(base_url)}\n\n")
+        f.write(f"**Max Depth:** {MAX_DEPTH}\n")
+        f.write(f"**Pages Crawled:** {len(crawled)}\n")
+        f.write(f"**Method:** Browserless.io\n\n")
+        f.write("---\n\n")
+        
+        for url in sorted(crawled.keys()):
+            page = crawled[url]
+            f.write(f"## {url}\n\n")
+            f.write(f"**Depth:** {depth_map[url]}\n")
+            f.write(f"**Status:** {'Success' if page['success'] else 'Failed'}\n")
+            if page['title']:
+                f.write(f"**Title:** {page['title']}\n")
+            f.write("\n")
+            
+            if page['links']:
+                f.write(f"**Links ({len(page['links'])}):**\n")
+                for link in sorted(page['links'])[:20]:
+                    f.write(f"- {link}\n")
+                f.write("\n")
+
+            error = page.get('error')
+            if error:
+                f.write(f"**Error:** {redact_secrets(error)}\n\n")
+
+            text = redact_secrets(page.get('text') or '')
+            if text:
+                f.write("**Content:**\n\n```\n")
+                f.write(text)
+                f.write("\n```\n\n")
+
+            f.write("---\n\n")
+
+
 def main():
+    global BASE_URL, MAX_DEPTH, OUTPUT_FILE
+    BASE_URL = sys.argv[1] if len(sys.argv) > 1 else "https://example.com"
+    MAX_DEPTH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    OUTPUT_FILE = sys.argv[3] if len(sys.argv) > 3 else "crawled-content.md"
+
+    if not API_KEY:
+        print("Error: BROWSERLESSIO_API_KEY environment variable not set")
+        sys.exit(1)
+
     print(f"Crawling with Browserless.io: {BASE_URL}")
     print(f"Max depth: {MAX_DEPTH}")
     print(f"Output: {OUTPUT_FILE}")
@@ -171,36 +251,12 @@ def main():
                         to_crawl.add(link)
                         depth_map[link] = current_depth + 1
         else:
-            print(f"  ✗ Failed: {page_data['text'][:100]}")
+            print(f"  ✗ Failed: {redact_secrets(page_data.get('error', ''))[:100]}")
     
     print(f"\nCrawled {len(crawled)} pages")
     
     # Write to file
-    with open(OUTPUT_FILE, 'w', encoding='utf-8') as f:
-        f.write(f"# Crawled Content - {BASE_URL}\n\n")
-        f.write(f"**Max Depth:** {MAX_DEPTH}\n")
-        f.write(f"**Pages Crawled:** {len(crawled)}\n")
-        f.write(f"**Method:** Browserless.io\n\n")
-        f.write("---\n\n")
-        
-        for url in sorted(crawled.keys()):
-            page = crawled[url]
-            f.write(f"## {url}\n\n")
-            f.write(f"**Depth:** {depth_map[url]}\n")
-            f.write(f"**Status:** {'Success' if page['success'] else 'Failed'}\n")
-            if page['title']:
-                f.write(f"**Title:** {page['title']}\n")
-            f.write("\n")
-            
-            if page['links']:
-                f.write(f"**Links ({len(page['links'])}):**\n")
-                for link in sorted(page['links'])[:20]:
-                    f.write(f"- {link}\n")
-                f.write("\n")
-            
-            f.write("**Content:**\n\n```\n")
-            f.write(page['text'])
-            f.write("\n```\n\n---\n\n")
+    write_markdown(crawled, depth_map, OUTPUT_FILE)
     
     print(f"Saved to: {OUTPUT_FILE}")
 
