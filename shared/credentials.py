@@ -3,7 +3,9 @@
 
 Hierarchical loading strategy:
 1. Environment variables (highest priority)
-2. ~/.bashrc export lines (fallback)
+2. An optional per-skill config file passed as `config_file` (e.g.
+   ``~/.config/video-deep-understanding/.env``), read before the shell fallback
+3. ~/.bashrc export lines (fallback)
 """
 
 import os
@@ -16,22 +18,60 @@ class CredentialNotFound(Exception):
     pass
 
 
+def _clean_env_value(raw_value: str) -> Optional[str]:
+    """Return a config value, stripping quotes, an inline comment and whitespace."""
+    value = raw_value.strip()
+    if not value:
+        return None
+    if value[0] in ('"', "'"):
+        end = value.find(value[0], 1)
+        value = value[1:end] if end != -1 else value[1:]
+    else:
+        # Unquoted values: an unescaped " #" starts a shell-style comment.
+        value = value.split(' #', 1)[0].strip()
+    return value or None
+
+
+def _read_env_file(config_file: Optional[Path], key: str) -> Optional[str]:
+    """Read ``KEY=value`` (or ``export KEY=value``) from a per-skill .env file."""
+    if config_file is None:
+        return None
+    try:
+        with open(Path(config_file).expanduser(), 'r', encoding='utf-8') as handle:
+            for raw_line in handle:
+                line = raw_line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                if line.startswith('export '):
+                    line = line[len('export '):].strip()
+                name, separator, value = line.partition('=')
+                if not separator or name.strip() != key:
+                    continue
+                return _clean_env_value(value)
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
 def load_credential(
     env_var: str,
     bashrc_key: Optional[str] = None,
-    required: bool = True
+    required: bool = True,
+    config_file: Optional[Path] = None
 ) -> Optional[str]:
     """
     Load a credential using the hierarchical loading strategy.
 
     Priority order:
     1. Environment variable `env_var`
-    2. ~/.bashrc line `export <bashrc_key>=...` (defaults to env_var)
+    2. `config_file` (an explicit per-skill .env file), when one is given
+    3. ~/.bashrc line `export <bashrc_key>=...` (defaults to env_var)
 
     Args:
         env_var: Name of the environment variable to check
         bashrc_key: Alternative key name in ~/.bashrc (defaults to env_var)
         required: If True, raises CredentialNotFound when not found
+        config_file: Optional per-skill .env file to read before ~/.bashrc
 
     Returns:
         The credential value, or None if not found and not required
@@ -41,7 +81,12 @@ def load_credential(
     if value:
         return value
 
-    # 2. ~/.bashrc fallback
+    # 2. Explicit per-skill config file
+    value = _read_env_file(config_file, env_var)
+    if value:
+        return value
+
+    # 3. ~/.bashrc fallback
     bashrc_key = bashrc_key or env_var
     bashrc_path = Path.home() / '.bashrc'
 
@@ -52,13 +97,7 @@ def load_credential(
                 # Must start with export and the exact key
                 prefix = f"export {bashrc_key}="
                 if line.startswith(prefix):
-                    # Extract everything after the first =
-                    value = line.split('=', 1)[1]
-                    # Strip surrounding quotes
-                    value = value.strip('"\'')
-                    # Strip inline shell comments
-                    if ' #' in value:
-                        value = value.split(' #', 1)[0].strip()
+                    value = _clean_env_value(line.split('=', 1)[1])
                     if value:
                         return value
     except (FileNotFoundError, PermissionError, Exception):
@@ -66,7 +105,8 @@ def load_credential(
 
     if required:
         raise CredentialNotFound(
-            f"Credential '{env_var}' not found in environment or ~/.bashrc"
+            f"Credential '{env_var}' not found in environment, "
+            f"{config_file or 'the config file'} or ~/.bashrc"
         )
     return None
 

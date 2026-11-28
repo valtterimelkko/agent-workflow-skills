@@ -28,7 +28,7 @@ import uuid
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-# Load shared credential helper (env var → ~/.bashrc fallback)
+# Load shared credential helper (env var → per-skill .env → ~/.bashrc fallback)
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'shared'))
 from credentials import load_credential  # type: ignore
 
@@ -38,10 +38,22 @@ DEFAULT_MODEL = "gpt-4o-transcribe"
 FALLBACK_MODEL = "gpt-4o-mini-transcribe"
 
 
+def video_config_file() -> Path:
+    """The per-skill config file that scripts/setup.py scaffolds and README documents."""
+    return Path.home() / ".config" / "video-deep-understanding" / ".env"
+
+
 def load_api_key() -> str | None:
-    """Return the OpenAI API key via the shared credential loader."""
+    """Return the OpenAI API key via the shared credential loader.
+
+    The documented ``~/.config/video-deep-understanding/.env`` file is read
+    before the ``~/.bashrc`` fallback, so following the setup instructions
+    actually works.
+    """
     try:
-        return load_credential("OPENAI_API_KEY", required=False)  # type: ignore
+        return load_credential(
+            "OPENAI_API_KEY", required=False, config_file=video_config_file()
+        )  # type: ignore
     except Exception:
         return None
 
@@ -237,7 +249,8 @@ def transcribe_video(
         setup_py = Path(__file__).resolve().parent / "setup.py"
         raise SystemExit(
             "No OpenAI API key available. Set OPENAI_API_KEY "
-            "in the environment or in ~/.bashrc (export OPENAI_API_KEY=...). "
+            f"in the environment, in {video_config_file()} "
+            "or in ~/.bashrc (export OPENAI_API_KEY=...). "
             f"Run `python3 {setup_py}` to configure."
         )
 

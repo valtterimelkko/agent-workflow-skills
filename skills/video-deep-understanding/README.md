@@ -31,8 +31,8 @@ Zero config to start — `yt-dlp` and `ffmpeg` install on first run via `brew` o
 The skill loads `OPENAI_API_KEY` via the shared credential loader (same pattern as other skills in this repo):
 
 1. Environment variable `OPENAI_API_KEY`
-2. `OPENAI_API_KEY` in a shell startup file such as `~/.bashrc`
-3. `~/.config/video-deep-understanding/.env` file
+2. `~/.config/video-deep-understanding/.env` file (scaffolded by `scripts/setup.py`)
+3. `OPENAI_API_KEY` in a shell startup file such as `~/.bashrc`
 
 To scaffold the config file:
 ```bash
@@ -49,7 +49,7 @@ export VIDEO_PROXY_URL="http://username:password@host:port"
 export REDDIT_PROXY_URL="http://username:password@host:port"
 ```
 
-Add this to your environment or a shell startup file such as `~/.bashrc`. `scripts/download.py` loads it via the shared credential hierarchy and passes it to yt-dlp through the `HTTP_PROXY`/`HTTPS_PROXY` environment variables only; the URL is deliberately kept off the command line because proxy URLs usually embed a password and process arguments are readable by other local users. If you previously passed a proxy URL as a command-line argument anywhere, rotate that password.
+Add this to your environment, to `~/.config/video-deep-understanding/.env`, or to a shell startup file such as `~/.bashrc`. `scripts/download.py` loads it via the shared credential hierarchy and passes it to yt-dlp through the `HTTP_PROXY`/`HTTPS_PROXY` environment variables only; the URL is deliberately kept off the command line because proxy URLs usually embed a password and process arguments are readable by other local users. If you previously passed a proxy URL as a command-line argument anywhere, rotate that password.
 
 ## Usage
 
