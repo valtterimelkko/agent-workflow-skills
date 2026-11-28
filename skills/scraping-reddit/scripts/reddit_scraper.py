@@ -341,10 +341,14 @@ class RedditScraper:
                     client = await self._get_client()
                     response = await client.get(url, headers=headers)
                 else:
+                    # Build the requests session through the same factory; it is
+                    # never created in __init__, so dereferencing self._session
+                    # directly failed with AttributeError on every request.
+                    session = await self._get_client()
                     loop = asyncio.get_event_loop()
                     response = await loop.run_in_executor(
                         None, 
-                        lambda: self._session.get(url, headers=headers, timeout=30)
+                        lambda: session.get(url, headers=headers, timeout=30)
                     )
                 
                 # Update rate limit info from headers
