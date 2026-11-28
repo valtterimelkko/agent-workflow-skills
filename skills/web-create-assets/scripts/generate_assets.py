@@ -25,6 +25,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'shared'))
 from credentials import load_credential
 
+# Asset-ID and output-path guards (plan files are untrusted input)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from asset_paths import ensure_within_root, validate_asset_id  # noqa: E402
+
 # Runware API Configuration
 RUNWARE_API_URL = "https://api.runware.ai/v1"
 RUNWARE_API_KEY = load_credential("RUNWARE_API_KEY", required=False) or ""
@@ -199,6 +203,11 @@ def generate_asset_variations(
     """
     Generate variations for a single asset with iteration support.
     """
+    # Validate before touching the filesystem: the id becomes a directory name
+    # and a filename prefix, and must stay inside the output root.
+    asset_id = validate_asset_id(asset_id)
+    output_root = Path(output_folder).resolve()
+
     model_name = "Nano Banana 2" if model == NANO_BANANA_2_MODEL else "GPT Image 1.5"
     
     print(f"\n🎨 Generating: {asset_name} ({asset_id})")
@@ -214,8 +223,8 @@ def generate_asset_variations(
     # Determine output format
     output_format = "png" if transparent else "jpg"
     
-    # Create asset folder
-    asset_folder = os.path.join(output_folder, asset_id)
+    # Create asset folder (guarded: must stay under the output root)
+    asset_folder = ensure_within_root(output_root, asset_id)
     os.makedirs(asset_folder, exist_ok=True)
     
     all_variations = []
@@ -241,10 +250,10 @@ def generate_asset_variations(
             for i, result in enumerate(results):
                 if "imageURL" in result:
                     ext = output_format
-                    filepath = os.path.join(
+                    filepath = str(ensure_within_root(
                         asset_folder,
                         f"{asset_id}_iter{iteration + 1}_var{i + 1}.{ext}"
-                    )
+                    ))
                     download_image(result["imageURL"], filepath)
                     iteration_variations.append({
                         "path": filepath,
@@ -273,7 +282,7 @@ def generate_asset_variations(
     return {
         "asset_id": asset_id,
         "asset_name": asset_name,
-        "folder": asset_folder,
+        "folder": str(asset_folder),
         "variations": all_variations,
         "total_generated": len(all_variations),
         "model_used": model,
@@ -282,8 +291,10 @@ def generate_asset_variations(
 
 def mark_best_variation(asset_folder: str, asset_id: str, variation_path: str):
     """Mark the best variation by copying it with _SELECTED_ prefix."""
+    asset_id = validate_asset_id(asset_id)
     ext = Path(variation_path).suffix
-    selected_path = os.path.join(asset_folder, f"_SELECTED_{asset_id}{ext}")
+    folder = Path(asset_folder).resolve()
+    selected_path = str(ensure_within_root(folder, f"_SELECTED_{asset_id}{ext}"))
     
     # Read and write to create a new copy
     with open(variation_path, 'rb') as src:
