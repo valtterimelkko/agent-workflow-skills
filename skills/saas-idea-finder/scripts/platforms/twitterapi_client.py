@@ -6,7 +6,7 @@ Direct REST API client for TwitterAPI.io - replaces Xpoz MCP for Twitter scrapin
 Documentation: https://twitterapi.io/
 """
 import os
-import sys
+import os
 import time
 import requests
 from pathlib import Path
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'shared'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'shared'))
 from credentials import load_credential, CredentialNotFound
 
 
@@ -133,7 +133,15 @@ class TwitterAPIClient:
         Raises:
             CredentialNotFound: If API key cannot be loaded.
         """
-        if api_key:
+        self.blipbird = os.getenv("SAAS_X_PROVIDER") == "blipbird"
+        if self.blipbird:
+            if api_key is not None:
+                raise TwitterAPIAuthError("Use BLIPBIRD_API_KEY instead of a legacy key")
+            self._api_key = os.getenv("BLIPBIRD_API_KEY", "").strip()
+            if not self._api_key:
+                raise TwitterAPIAuthError("Set BLIPBIRD_API_KEY for the selected X provider")
+            self.BASE_URL = "https://api.blipbird.com"
+        elif api_key:
             self._api_key = api_key
         else:
             self._api_key = self._load_api_key()
@@ -185,6 +193,7 @@ class TwitterAPIClient:
             response = self._session.get(
                 url,
                 params=params,
+                allow_redirects=False,
                 timeout=self.DEFAULT_TIMEOUT
             )
             
@@ -301,6 +310,7 @@ class TwitterAPIClient:
         """
         all_tweets = []
         cursor = None
+        seen_cursors = set()
         max_pages = (limit // 20) + 2  # Approximate pages needed
         
         for _ in range(max_pages):
@@ -322,6 +332,9 @@ class TwitterAPIClient:
                 break
             
             cursor = result.get('next_cursor')
+            if cursor in seen_cursors:
+                break
+            seen_cursors.add(cursor)
             
             # Small delay to be respectful to the API
             if len(all_tweets) < limit:
@@ -370,6 +383,10 @@ class TwitterAPIClient:
         if user_id:
             params['userId'] = user_id
         
+        if self.blipbird and not username:
+            result = self._make_request('/twitter/user/batch_info_by_ids', {'userIds': user_id})
+            users = result.get('users', [])
+            return {'data': users[0] if users else None, 'status': result.get('status')}
         return self._make_request('/twitter/user/info', params)
     
     def get_user_last_tweets(
@@ -400,37 +417,17 @@ class TwitterAPIClient:
         if user_id:
             params['userId'] = user_id
         
+        if limit <= 0:
+            return []
+        # Preserve the existing one-page cost bound.
+        data = self._make_request('/twitter/user/last_tweets', params)
+        timeline = data.get('data') or data
         all_tweets = []
-        cursor = None
-        
-        while len(all_tweets) < limit:
-            if cursor:
-                params['cursor'] = cursor
-            
-            data = self._make_request('/twitter/user/last_tweets', params)
-            tweets_data = data.get('tweets', [])
-            
-            if not tweets_data:
-                break
-            
-            for tweet_data in tweets_data:
-                try:
-                    tweet = TwitterAPITweet.from_api_response(tweet_data)
-                    all_tweets.append(tweet)
-                except Exception as e:
-                    print(f"Warning: Failed to parse tweet: {e}", file=sys.stderr)
-                    continue
-            
-            # Check for more pages
-            if len(tweets_data) < 20:
-                break
-            
-            # Get next cursor from last tweet
-            if tweets_data:
-                # API returns cursor in pagination info usually
-                # This is a simplified approach
-                break
-        
+        for tweet_data in timeline.get('tweets', []):
+            try:
+                all_tweets.append(TwitterAPITweet.from_api_response(tweet_data))
+            except Exception as e:
+                print(f"Warning: Failed to parse tweet: {e}", file=sys.stderr)
         return all_tweets[:limit]
     
     def close(self):

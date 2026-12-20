@@ -40,7 +40,7 @@ Uses a rotating lens system (7 daily perspectives) to ensure fresh, diverse idea
 | **Stage 3: Synthesis** | Idea Generation | **~30-60s** | LLM idea generation + viability scoring |
 
 **Factors that increase time:**
-- Slower API responses (TwitterAPI.io, Reddit)
+- Slower API responses (X, Reddit)
 - Rate limiting (Reddit: ~6s delay between requests)
 - Network latency
 - Complex research topics requiring more web scraping
@@ -73,7 +73,6 @@ export OPENROUTER_API_KEY="sk-or-v1-your_key"
 export STACK_KEY="your_stack_key"
 export SERPAPI_KEY="your_serpapi_key"
 export YOUTUBE_API_KEY="your_youtube_key"
-export TWITTERAPI_KEY="your_twitterapi_key"
 ```
 
 **For openclaw service user** (add to vault):
@@ -93,8 +92,6 @@ vault kv put secret/skills-apis/serpapi value="your_serpapi_key"
 # YouTube Data API (for content gap analysis)
 vault kv put secret/skills-apis/youtube value="your_youtube_key"
 
-# TwitterAPI.io (for Twitter/X trend discovery)
-vault kv put secret/skills-apis/twitterapi/api_key value="your_twitterapi_key"
 ```
 
 **Environment variables** (for testing or CI/CD):
@@ -121,14 +118,8 @@ export YOUTUBE_API_KEY="your_youtube_key"
 | **GDELT** | Unlimited | No key required |
 | **SerpAPI** | 250 searches/month | SERPAPI_KEY |
 | **YouTube Data API** | 10,000 units/day | YOUTUBE_API_KEY |
-| **TwitterAPI.io** | $0.10-$1.00 free credits | TWITTERAPI_KEY |
+| **X search** | Paid, opt-in | BLIPBIRD_API_KEY |
 | **Xpoz Social** | 5,000 credits (one-time) | Xpoz OAuth (Instagram only) |
-
-**TwitterAPI.io Credit Information:**
-- **Free tier**: $0.10-$1.00 free credits upon signup (no credit card)
-- **Pricing**: $0.15 per 1,000 tweets
-- **Rate limits**: 1,000+ requests per second
-- Get your API key at: https://twitterapi.io
 
 **Xpoz Credit Information (Instagram only):**
 - **Free tier**: 5,000 ONE-TIME credits (NOT monthly, NOT 100K)
@@ -146,18 +137,13 @@ The skill includes social media trend detection from:
 | Platform | Source | Authentication | Rate Limit |
 |----------|--------|----------------|------------|
 | **Reddit** | Self-hosted JSON API | OAuth2 (recommended) or None | 100/min with OAuth2, 10/min without |
-| **Twitter/X** | TwitterAPI.io | TWITTERAPI_KEY | 1,000+ req/sec |
+| **Twitter/X** | Blipbird (opt-in) | BLIPBIRD_API_KEY | Plan dependent |
 | **Instagram** | Xpoz MCP | Xpoz OAuth (optional) | Via Xpoz credits |
 
 **Reddit**: Uses Reddit's public `.json` endpoints with automatic rate limiting and User-Agent rotation.
 
 - **Without OAuth2**: 10 requests/minute, may be blocked in some environments
 - **With OAuth2**: 100 requests/minute, more reliable access
-
-**Twitter/X**: Uses TwitterAPI.io direct REST API. Fast, cost-effective ($0.15/1k tweets).
-- Sign up at https://twitterapi.io
-- Get your API key from the dashboard
-- No Twitter developer account required
 
 **Instagram**: Optional Xpoz MCP integration (requires Xpoz credits).
 
@@ -182,22 +168,13 @@ Or add to vault:
 vault kv put secret/skills-apis/reddit client_id="your_id" client_secret="your_secret"
 ```
 
-#### TwitterAPI.io Setup (for Twitter/X)
+#### X search for SaaS idea discovery
 
-To enable Twitter/X scraping via TwitterAPI.io:
-
-1. Go to https://twitterapi.io/
-2. Sign up for an account (no credit card required)
-3. Copy your API key from the dashboard
-4. Add to environment:
-   ```bash
-   export TWITTERAPI_KEY="your_api_key"
-   ```
-
-Or add to vault:
-```bash
-vault kv put secret/skills-apis/twitterapi/api_key value="your_api_key"
-```
+TwitterAPI.io has shut down. To opt into paid reads, set `SAAS_X_PROVIDER=blipbird`
+and a separate `BLIPBIRD_API_KEY` in the process running this skill. The other
+platforms do not require either variable. Search may run multiple queries.
+Billing applies to returned records before local filtering. Account timelines
+read only the first page. Remove both variables to restore the previous settings.
 
 #### Xpoz Authentication (Optional - for Instagram only)
 
@@ -321,7 +298,7 @@ Topics are excluded if they contain keywords like:
   - No authentication required
   - Automatic rate limiting and User-Agent rotation
   - Real pain point detection from discussions
-- **Twitter/X (TwitterAPI.io)**: Hashtag-based trend discovery
+- **Twitter/X**: Hashtag-based trend discovery
   - Direct REST API integration
   - Fast, cost-effective data extraction
   - Pain point detection from tweets
